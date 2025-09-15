@@ -1,4 +1,4 @@
--- volumover_remote v2: contrôle à distance (fichiers JSON) + boutons Corner1/Corner2
+-- volumover_remote v3: contrôle à distance (fichiers JSON) + Corner1/Corner2 + Show selection
 -- Auteur: toi + ChatGPT — Licence: MIT
 
 local modname = minetest.get_current_modname() or "volumover_remote"
@@ -322,6 +322,22 @@ local function process_cmd(cmd)
                 local minp,maxp = sort_corners(c.pos1, c.pos2); show_box(minp, maxp, actor) end
             return true, {corner=2, pos=p}
         end
+    end
+
+    -- NEW: Show selection
+    if op == "show" then
+        local minp,maxp
+        if cmd.selection and cmd.selection.minp and cmd.selection.maxp then
+            minp = cmd.selection.minp; maxp = cmd.selection.maxp
+        else
+            local c = corners[actor or ""]
+            if not (c and c.pos1 and c.pos2) then
+                return false, "Volume incomplet pour l'acteur "..(actor or "?")
+            end
+            minp,maxp = sort_corners(c.pos1, c.pos2)
+        end
+        show_box(minp, maxp, actor)
+        return true, {shown=true}
     end
 
     -- Operations move/rot
