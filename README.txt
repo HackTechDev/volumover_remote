@@ -1,14 +1,12 @@
-Volumover Remote v3 (Luanti/Minetest)
-====================================
+Volumover Remote v4 (Luanti/Minetest)
+=====================================
 
-Contenu
--------
-- Mod serveur `volumover_remote` (VoxelManip) avec contrôle par fichiers JSON
-- Prise en charge des commandes distantes :
-  - corner1 / corner2 : définit les coins à la position du joueur
-  - show             : visualise le volume sélectionné (particules)
-  - move             : déplace le volume (dx,dy,dz)
-  - rot              : rotation 90° autour de Y (left/right), pivot center|min
+Nouveautés v4
+-------------
+- **Sauvegardes persistantes** des sélections (par joueur) via ModStorage.
+- Restauration **automatique** de la dernière sélection à la connexion.
+- Nouvelles commandes distantes: `save`, `load`, `list`, `delete`, `load_last`.
+- La GUI v4 ajoute des boutons **Save/Load/List/Delete**.
 
 Installation
 ------------
@@ -18,24 +16,26 @@ Installation
    - <world>/volumover_inbox
    - <world>/volumover_outbox
 
-Utilisation rapide
-------------------
-En jeu, donnez-vous les coins via la GUI (Corner 1 / Corner 2), puis utilisez Move/Rotate.
+Chat-commands utiles
+--------------------
+- `/corner_volume_1`, `/corner_volume_2` : définissent la sélection (met aussi à jour la "dernière sélection").
+- (Optionnel) Des commandes de sauvegarde peuvent être ajoutées en jeu si besoin — mais tout est pilotable depuis la GUI.
 
-Format des commandes (JSON)
----------------------------
-Exemples écrits dans <world>/volumover_inbox/xxxx.json :
-- {"actor":"singleplayer","op":"corner1"}
-- {"actor":"singleplayer","op":"corner2"}
-- {"actor":"singleplayer","op":"show"}
-- {"actor":"singleplayer","op":"move","args":{"dx":1,"dy":0,"dz":0}}
-- {"actor":"singleplayer","op":"rot","args":{"dir":"left","pivot":"center"}}
-
-Le mod écrit la réponse dans <world>/volumover_outbox/xxxx.json
+Protocole JSON (fichiers dans <world>/volumover_inbox)
+------------------------------------------------------
+- `{"actor":"Pseudo","op":"corner1"}` / `{"actor":"Pseudo","op":"corner2"}`
+- `{"actor":"Pseudo","op":"show"}`
+- `{"actor":"Pseudo","op":"save","args":{"name":"maison"}}`
+- `{"actor":"Pseudo","op":"load","args":{"name":"maison"}}`
+- `{"actor":"Pseudo","op":"list"}`  → réponse `{names:["maison","tour",...]}`
+- `{"actor":"Pseudo","op":"delete","args":{"name":"maison"}}`
+- `{"actor":"Pseudo","op":"load_last"}`
+- `{"actor":"Pseudo","op":"move","args":{"dx":1,"dy":0,"dz":0}}`
+- `{"actor":"Pseudo","op":"rot","args":{"dir":"left","pivot":"center"}}`
 
 Notes
 -----
-- Les opérations s'exécutent côté serveur en VoxelManip (très rapide).
-- La rotation conserve param2 des nodes facedir/colorfacedir.
-- Les métadonnées/inventaires sont copiés si présents.
-- Les joueurs à l'intérieur du volume sont transportés.
+- Les opérations s'exécutent côté serveur en **VoxelManip** (très rapides).
+- Rotation de `param2` pour les nodes `facedir`/`colorfacedir`.
+- Métadonnées/inventaires copiés si présents.
+- Joueurs dans le volume transportés.

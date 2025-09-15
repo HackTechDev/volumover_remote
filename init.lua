@@ -1,4 +1,4 @@
--- volumover_remote v3: contrôle à distance (fichiers JSON) + Corner1/Corner2 + Show selection
+-- volumover_remote v4: contrôle à distance (fichiers JSON) + Corner1/Corner2 + Show + SAUVEGARDE PERSISTANTE
 -- Auteur: toi + ChatGPT — Licence: MIT
 
 local modname = minetest.get_current_modname() or "volumover_remote"
@@ -9,9 +9,64 @@ minetest.register_privilege("volmove", {
     give_to_singleplayer = true
 })
 
+local storage = minetest.get_mod_storage()
 local corners = {}  -- [playername] = {pos1=vector, pos2=vector}
 
--- Utils
+-- ==== Persistence helpers ====
+local function idx_key(player) return "idx:"..player end
+local function sel_key(player, name) return "sel:"..player..":"..name end
+local function last_key(player) return "last:"..player end
+
+local function read_index(player)
+    local s = storage:get_string(idx_key(player))
+    if s == "" then return {} end
+    local ok, t = pcall(minetest.parse_json, s)
+    return (ok and type(t)=="table") and t or {}
+end
+
+local function write_index(player, t)
+    storage:set_string(idx_key(player), minetest.write_json(t) or "[]")
+end
+
+local function save_selection(player, name, minp, maxp)
+    if not (player and name and minp and maxp) then return false, "Données manquantes" end
+    local idx = read_index(player)
+    local found = false
+    for i,n in ipairs(idx) do if n == name then found = true break end end
+    if not found then table.insert(idx, name) end
+    write_index(player, idx)
+    storage:set_string(sel_key(player, name), minetest.write_json({minp=minp, maxp=maxp}) or "")
+    -- Met à jour "last" aussi
+    storage:set_string(last_key(player), minetest.write_json({minp=minp, maxp=maxp}) or "")
+    return true
+end
+
+local function delete_selection(player, name)
+    local idx = read_index(player)
+    local nidx = {}
+    for _,n in ipairs(idx) do if n ~= name then table.insert(nidx, n) end end
+    write_index(player, nidx)
+    storage:set_string(sel_key(player, name), "")
+    return true
+end
+
+local function load_selection(player, name)
+    local s = storage:get_string(sel_key(player, name))
+    if s == "" then return nil end
+    local ok, t = pcall(minetest.parse_json, s)
+    if not ok or type(t) ~= "table" or not t.minp or not t.maxp then return nil end
+    return t.minp, t.maxp
+end
+
+local function load_last(player)
+    local s = storage:get_string(last_key(player))
+    if s == "" then return nil end
+    local ok, t = pcall(minetest.parse_json, s)
+    if not ok or type(t) ~= "table" or not t.minp or not t.maxp then return nil end
+    return t.minp, t.maxp
+end
+
+-- ==== Utils ====
 local function sort_corners(p1, p2)
     return {
         x = math.min(p1.x, p2.x),
@@ -73,7 +128,7 @@ local function union_boxes(a_min, a_max, b_min, b_max)
 end
 local function nint(x) if x>=0 then return math.floor(x+0.5) else return math.ceil(x-0.5) end end
 
--- === VoxelManip transform ===
+-- ==== VoxelManip transform ====
 local function transform_and_place(minp, maxp, op, arg, actor_name)
     local size = { x = maxp.x - minp.x, y = maxp.y - minp.y, z = maxp.z - minp.z }
     local sx, sy, sz = size.x + 1, size.y + 1, size.z + 1
@@ -255,11 +310,24 @@ local function transform_and_place(minp, maxp, op, arg, actor_name)
         cp.ref:set_pos({x=nx, y=p.y, z=nz})
     end
 
+    -- Persiste la dernière sélection actuelle (dest)
+    storage:set_string(last_key(actor_name), minetest.write_json({minp=dest_minp, maxp=dest_maxp}) or "")
+
     minetest.chat_send_player(actor_name, S("Volume déplacé."))
     return true, dest_minp, dest_maxp
 end
 
--- Chatcommands côté serveur (pour utilisation directe)
+-- ==== Restaurer auto la dernière sélection à la connexion ====
+minetest.register_on_joinplayer(function(player)
+    local name = player:get_player_name()
+    local minp, maxp = load_last(name)
+    if minp and maxp then
+        corners[name] = {pos1=minp, pos2=maxp}
+        minetest.chat_send_player(name, S("[volumover] Dernière sélection restaurée."))
+    end
+end)
+
+-- ==== Chatcommands: set corners ====
 minetest.register_chatcommand("corner_volume_1", {
     params = "",
     description = S("Définir le coin 1 du volume (position actuelle)"),
@@ -285,6 +353,8 @@ minetest.register_chatcommand("corner_volume_2", {
         local c = corners[name]
         if c.pos1 and c.pos2 then
             local minp,maxp = sort_corners(c.pos1, c.pos2); show_box(minp, maxp, name)
+            -- Sauvegarde auto comme "last"
+            storage:set_string(last_key(name), minetest.write_json({minp=minp, maxp=maxp}) or "")
             return true, S("Coin 2 défini. Volume prêt.")
         else
             return true, S("Coin 2 défini. Définis aussi le coin 1.")
@@ -292,7 +362,7 @@ minetest.register_chatcommand("corner_volume_2", {
     end
 })
 
--- === Passerelle fichiers ===
+-- ==== Passerelle fichiers ====
 local worldpath = minetest.get_worldpath()
 local inbox  = worldpath .. "/volumover_inbox"
 local outbox = worldpath .. "/volumover_outbox"
@@ -305,7 +375,7 @@ local function process_cmd(cmd)
     local actor = cmd.actor or ""
     local op = cmd.op; local args = cmd.args or {}
 
-    -- Remote Corner1/Corner2
+    -- Corner1/Corner2
     if op == "corner1" or op == "corner2" then
         local player = minetest.get_player_by_name(actor or "")
         if not player then return false, "Joueur introuvable: "..(actor or "?") end
@@ -319,18 +389,24 @@ local function process_cmd(cmd)
             corners[actor].pos2 = p
             local c = corners[actor]
             if c.pos1 and c.pos2 then
-                local minp,maxp = sort_corners(c.pos1, c.pos2); show_box(minp, maxp, actor) end
+                local minp,maxp = sort_corners(c.pos1, c.pos2); show_box(minp, maxp, actor)
+                storage:set_string(last_key(actor), minetest.write_json({minp=minp, maxp=maxp}) or "")
+            end
             return true, {corner=2, pos=p}
         end
     end
 
-    -- NEW: Show selection
+    -- Show selection
     if op == "show" then
         local minp,maxp
         if cmd.selection and cmd.selection.minp and cmd.selection.maxp then
             minp = cmd.selection.minp; maxp = cmd.selection.maxp
         else
             local c = corners[actor or ""]
+            if not (c and c.pos1 and c.pos2) then
+                local lmin, lmax = load_last(actor or "")
+                if lmin and lmax then c = {pos1=lmin, pos2=lmax}; corners[actor] = c end
+            end
             if not (c and c.pos1 and c.pos2) then
                 return false, "Volume incomplet pour l'acteur "..(actor or "?")
             end
@@ -340,12 +416,56 @@ local function process_cmd(cmd)
         return true, {shown=true}
     end
 
-    -- Operations move/rot
+    -- Save / Load / List / Delete
+    if op == "save" then
+        local name = (args.name or "")..""
+        if name == "" then return false, "Nom de sauvegarde manquant" end
+        local c = corners[actor or ""]
+        if not (c and c.pos1 and c.pos2) then
+            local lmin, lmax = load_last(actor or "")
+            if lmin and lmax then c = {pos1=lmin, pos2=lmax}; corners[actor] = c end
+        end
+        if not (c and c.pos1 and c.pos2) then
+            return false, "Aucune sélection à sauvegarder"
+        end
+        local minp,maxp = sort_corners(c.pos1, c.pos2)
+        local ok, err = save_selection(actor, name, minp, maxp)
+        if ok then return true, {saved=name, minp=minp, maxp=maxp} else return false, err end
+    elseif op == "load" then
+        local name = (args.name or "")..""
+        if name == "" then return false, "Nom de sauvegarde manquant" end
+        local minp, maxp = load_selection(actor, name)
+        if not minp then return false, "Sauvegarde introuvable: "..name end
+        corners[actor] = {pos1=minp, pos2=maxp}
+        storage:set_string(last_key(actor), minetest.write_json({minp=minp, maxp=maxp}) or "")
+        show_box(minp, maxp, actor)
+        return true, {loaded=name, minp=minp, maxp=maxp}
+    elseif op == "list" then
+        local idx = read_index(actor)
+        return true, {names=idx}
+    elseif op == "delete" then
+        local name = (args.name or "")..""
+        if name == "" then return false, "Nom de sauvegarde manquant" end
+        delete_selection(actor, name)
+        return true, {deleted=name}
+    elseif op == "load_last" then
+        local minp, maxp = load_last(actor)
+        if not minp then return false, "Aucune dernière sélection" end
+        corners[actor] = {pos1=minp, pos2=maxp}
+        show_box(minp, maxp, actor)
+        return true, {loaded="last", minp=minp, maxp=maxp}
+    end
+
+    -- Operations move/rot (comme avant)
     local minp,maxp
     if cmd.selection and cmd.selection.minp and cmd.selection.maxp then
         minp = cmd.selection.minp; maxp = cmd.selection.maxp
     else
         local c = corners[actor or ""]
+        if not (c and c.pos1 and c.pos2) then
+            local lmin, lmax = load_last(actor or "")
+            if lmin and lmax then c = {pos1=lmin, pos2=lmax}; corners[actor] = c end
+        end
         if not (c and c.pos1 and c.pos2) then
             return false, "Volume incomplet pour l'acteur "..(actor or "?")
         end
@@ -356,6 +476,7 @@ local function process_cmd(cmd)
         local ok,a,b = transform_and_place(minp,maxp,"move", {x=args.x or args.dx or 0, y=args.y or args.dy or 0, z=args.z or args.dz or 0}, actor)
         if ok and not cmd.selection then
             corners[actor].pos1={x=a.x,y=a.y,z=a.z}; corners[actor].pos2={x=b.x,y=b.y,z=b.z}
+            storage:set_string(last_key(actor), minetest.write_json({minp=a, maxp=b}) or "")
         end
         return ok, ok and {minp=a, maxp=b} or a
     elseif op == "rot" then
@@ -364,6 +485,7 @@ local function process_cmd(cmd)
         local ok,a,b = transform_and_place(minp,maxp,"rot", {dir=dir,pivot=pivot}, actor)
         if ok and not cmd.selection then
             corners[actor].pos1={x=a.x,y=a.y,z=a.z}; corners[actor].pos2={x=b.x,y=b.y,z=b.z}
+            storage:set_string(last_key(actor), minetest.write_json({minp=a, maxp=b}) or "")
         end
         return ok, ok and {minp=a, maxp=b} or a
     else
